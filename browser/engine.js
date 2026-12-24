@@ -1,5 +1,5 @@
-const cleanArgs = ["-hide_banner", "-v", "error", "-nostdin", "-xerror"];
-const mov = path => ["-protocol_whitelist", "file", "-f", "mov", "-i", path];
+const cleanArgs = ["-hide_banner", "-v", "error", "-nostdin", "-xerror", "-filter_threads", "1"];
+const mov = path => ["-threads", "1", "-protocol_whitelist", "file", "-f", "mov", "-i", path];
 const output = "/out.mp4";
 const probeFile = "/probe.json";
 
@@ -37,15 +37,14 @@ export class BrowserEngine {
   }
 
   async input(file, operation) {
-    const path = "/input/clip.mov";
-    const mounted = await this.ffmpeg.mount("WORKERFS", {blobs: [{name: "clip.mov", data: file}]}, "/input");
-    if (!mounted) await this.ffmpeg.writeFile("/clip.mov", new Uint8Array(await file.arrayBuffer()));
-    try {
-      return await operation(mounted ? path : "/clip.mov");
-    } finally {
-      if (mounted) await this.ffmpeg.unmount("/input");
-      else await this.discard("/clip.mov");
+    const path = "/clip.mov";
+    if (this.currentInput !== file) {
+      this.currentInput = null;
+      await this.discard(path);
+      await this.ffmpeg.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+      this.currentInput = file;
     }
+    return operation(path);
   }
 
   async probe(path, extra = ["-show_format", "-show_streams", "-show_chapters"]) {
@@ -165,7 +164,8 @@ export class BrowserEngine {
     const time = Math.min(Math.max(0, Number(data.time) || 0), Math.max(0, report.duration - 0.1));
     try {
       return await this.input(file, async path => {
-        await this.invoke([...cleanArgs, "-ss", String(time), ...mov(path), "-map", "0:" + report.video_index,
+        const seek = time > 0 ? ["-ss", String(time)] : [];
+        await this.invoke([...cleanArgs, ...seek, ...mov(path), "-map", "0:" + report.video_index,
           "-frames:v", "1", "-vf", filters.join(","), "-q:v", "3", "/frame.jpg"]);
         return new Blob([await this.ffmpeg.readFile("/frame.jpg")], {type: "image/jpeg"});
       });
