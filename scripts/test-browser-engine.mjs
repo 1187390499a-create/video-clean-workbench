@@ -10,7 +10,7 @@ process.on("uncaughtException", error => {
 });
 
 const fixturePath = process.argv[2];
-if (!fixturePath) throw new Error("Pass an MP4 fixture containing a plaintext VID.");
+if (!fixturePath) throw new Error("Pass an MP4 fixture containing a plaintext VID or recognized Xiaohongshu encoder SEI.");
 
 globalThis.self = {location: {href: "http://localhost/worker.js"}};
 const core = await createCore({wasmBinary: await readFile("node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm")});
@@ -73,7 +73,8 @@ async function python(action, message) {
 const media = new File([await readFile(fixturePath)], "fixture.mp4");
 const engine = new BrowserEngine(ffmpeg, python);
 const scan = await engine.scan(media, true);
-assert.ok(scan.width && scan.hidden.matching_ranges["SEI VID"]);
+const xhs = "5869616f686f6e677368752048455643";
+assert.ok(scan.width && (scan.hidden.matching_ranges["SEI VID"] || scan.hidden.matching_ranges["小红书 SEI 标记"]));
 assert.ok(scan.perceptual && !scan.findings.some(item => item.code === "limits"));
 const frame = await engine.frame(media, scan, {time: 0.2, method: "blur", regions: [[0.1, 0.1, 0.15, 0.1]]});
 assert.equal(frame.type, "image/jpeg");
@@ -84,6 +85,10 @@ for (const mode of ["patch", "clean", "repair"]) {
   assert.ok(result.verified && result.blob.size);
   const cleaned = await engine.scan(result.blob, false);
   assert.equal(cleaned.hidden.matching_ranges.VID || 0, 0);
+  if (scan.hidden.sei_uuids[xhs]) {
+    const after = await engine.scan(result.blob, true);
+    assert.equal(after.hidden.sei_uuids[xhs] || 0, 0);
+  }
   if (mode === "patch") assert.equal(result.size, media.size);
 }
 console.log("Browser WebAssembly engines passed deep scan, preview, and all three export tiers.");

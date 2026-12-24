@@ -57,7 +57,7 @@ python main.py slim "D:\视频\样片.mp4" --crf 26
 | 范围 | 报告内容 |
 | --- | --- |
 | 平台标记 | `vid`、`videoId`、`awemeId`、`noteId` 等可识别字段，编码器标签，已定位字段的字节偏移 |
-| H.264 / H.265 | MP4 样本和 HEVC 配置中的未注册 SEI、UUID、视频样本尺寸对比 |
+| H.264 / H.265 | MP4 样本和 HEVC 配置中的未注册 SEI、UUID、视频样本尺寸对比。可识别 `Xiaohongshu HEVC`，并移除已识别的普通标记消息 |
 | 容器与轨道 | moov 位置和大小，mdat 中样本表未引用的区间，尾部与填充数据，字幕、数据、Timecode、Hint 和封面轨，零时长样本和 edit list |
 | 嵌入文件 | 在夹带区间抽查 ZIP、PDF、PNG、JPEG 和 PEM 私钥结构。经结构复核后仅报告类型和偏移 |
 | 画面 | 固定图案候选、短暂插帧、QR 码，以及可用时的 OCR 文字区域 |

@@ -6,6 +6,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 import io
+import json
 import re
 import struct
 import zipfile
@@ -22,6 +23,13 @@ ENCODERS = {
     bytes.fromhex("dc45e9bde6d948b7962cd820d923eeef"): b"x264 -",
     bytes.fromhex("2ca2de09b51747dbbb55a4fe7fc2fc4e"): b"x265 ",
 }
+XIAOHONGSHU_HEVC = b"Xiaohongshu HEVC"
+XHS_TEXT_KEYS = ID_KEYS | {b"platform", b"encoder", b"codec", b"version", b"app", b"app_version"}
+XHS_PLAIN = re.compile(rb"(?i)(?:xiaohongshu(?:[ _-]+hevc)?|xhs(?:[ _-]+hevc)?)(?:[ /v._-]+[0-9]+(?:[._-][0-9]+)*)?")
+XHS_ENCODER = re.compile(
+    rb"Encoder\. Copyright \(c\) [0-9]{4}\. All rights reserved\. Version [0-9]+(?:\.[0-9]+)*\."
+    rb" preset[0-9]+ keyint[0-9]+ rc=(?:CRF|ABR|CBR|CQP) [0-9]+(?:\.[0-9]+)?"
+)
 TABLE_LIMIT = 2_000_000
 SCAN_LIMIT = 24 * 1024 * 1024
 REGION_LIMIT = 4 * 1024 * 1024
@@ -35,10 +43,11 @@ class Edit:
     offset: int
     before: bytes
     category: str
+    after: bytes | None = None
 
     @property
     def replacement(self):
-        return b" " * len(self.before)
+        return b" " * len(self.before) if self.after is None else self.after
 
 
 class InvalidIndex(ValueError):
@@ -264,6 +273,16 @@ def record_sei(data, position, output, uuids, edits):
         # Only edit recognizable plaintext identifiers and known encoder text.
         plaintext = payload.rstrip(b"\0")
         is_text = all(32 <= byte <= 126 or byte in (9, 10, 13) for byte in plaintext)
+        if uuid == XIAOHONGSHU_HEVC and is_text and xhs_metadata(plaintext):
+            payload_size = right - left
+            type_index = left - (payload_size // 255 + 2)
+            raw_start, raw_end = offsets[type_index], offsets[right - 1] + 1
+            if raw_end - raw_start == right - type_index:
+                # Keep the length field and replace only this ordinary message
+                # with the standard SEI filler type and filler bytes.
+                filler = b"\x03" + body[type_index + 1:left] + b"\xff" * payload_size
+                edits.append(Edit(position + raw_start, data[raw_start:raw_end], "小红书 SEI 标记", filler))
+                continue
         changes = tag_edits(plaintext, left + 16) if is_text else []
         prefix = ENCODERS.get(uuid)
         if prefix and plaintext.startswith(prefix) and is_text:
@@ -273,6 +292,23 @@ def record_sei(data, position, output, uuids, edits):
             if offsets[end] - offsets[edit.offset] + 1 == len(edit.before):
                 category = "SEI VID" if edit.category == "VID" else edit.category
                 edits.append(Edit(position + offsets[edit.offset], edit.before, category))
+
+
+def xhs_metadata(data):
+    data = data.strip()
+    if not data or XHS_PLAIN.fullmatch(data) or XHS_ENCODER.fullmatch(data):
+        return True
+    if (match := PLATFORM_ID.fullmatch(data)) and match.end(1) == len(data):
+        return True
+    try:
+        mapping = json.loads(data)
+    except (ValueError, UnicodeError, RecursionError):
+        return False
+    return isinstance(mapping, dict) and bool(mapping) and all(
+        key.isascii() and key.lower().encode("ascii") in XHS_TEXT_KEYS and
+        isinstance(value, (str, int)) and re.fullmatch(r"[a-zA-Z0-9 _./-]{1,160}", str(value))
+        for key, value in mapping.items()
+    )
 
 
 def tag_edits(data, base, key=b""):
@@ -534,6 +570,11 @@ def hidden_findings(result):
     if result["private_sei"]:
         uuids = "、".join(f"{uuid} × {count}" for uuid, count in result["sei_uuids"].items())
         findings.append(finding("private-sei", "H.264 / H.265 未注册 SEI", uuids or "检测到私有消息。", "notice"))
+    xhs_total = result["sei_uuids"].get(XIAOHONGSHU_HEVC.hex(), 0)
+    if xhs_total:
+        removable = result["matching_ranges"].get("小红书 SEI 标记", 0)
+        findings.append(finding("xhs-sei", "小红书 HEVC 标记",
+                                f"检测到 {xhs_total} 条，其中 {removable} 条是可清理的普通标记。", "notice"))
     if result["gaps"]:
         findings.append(finding("mdat-gaps", "样本索引未引用的 mdat 区间",
                                 f"{result['gaps']} 个，共 {result['gap_bytes']:,} 字节。", "notice"))
@@ -562,8 +603,8 @@ def apply_edits(path, edits):
     previous = 0
     with path.open("r+b") as file:
         for edit in edits:
-            if edit.offset < previous:
-                raise InvalidIndex("补丁区域互相重叠。")
+            if edit.offset < previous or len(edit.replacement) != len(edit.before):
+                raise InvalidIndex("补丁有重叠或长度变化。")
             file.seek(edit.offset)
             if file.read(len(edit.before)) != edit.before:
                 raise InvalidIndex("写入前的字节与扫描结果不一致。")

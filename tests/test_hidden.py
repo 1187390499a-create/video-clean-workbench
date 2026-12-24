@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from videolab.hidden import apply_edits, identified_file, record_sei, sei_messages, tag_edits
+from videolab.hidden import XIAOHONGSHU_HEVC, apply_edits, identified_file, record_sei, sei_messages, tag_edits, xhs_metadata
 from videolab.perceptual import find_flash, qr_hits
 
 
@@ -40,6 +40,29 @@ class HiddenDataTests(unittest.TestCase):
         content = b'{"noteId":"123-test"}'
         edit = tag_edits(content, 0)[0]
         self.assertEqual(content[edit.offset:edit.offset + len(edit.before)], b"123-test")
+
+    def test_xiaohongshu_marker_can_become_equal_length_sei_filler(self):
+        ordinary = XIAOHONGSHU_HEVC + b'{"vid":"v030-test","platform":"xiaohongshu"}\0'
+        opaque = XIAOHONGSHU_HEVC + b'\xfe\xfd\xfc'
+        signed_metadata = XIAOHONGSHU_HEVC + b'{"signature":"123456"}'
+        unrelated = b"\xb5\x00\x31test"
+        messages = [(5, ordinary), (5, opaque), (5, signed_metadata), (4, unrelated)]
+        rbsp = b"".join(bytes((kind, len(payload))) + payload for kind, payload in messages) + b"\x80"
+        patches = []
+        record_sei(rbsp, 0, {"private_sei": 0}, Counter(), patches)
+        self.assertEqual([patch.category for patch in patches], ["小红书 SEI 标记"])
+        patch = patches[0]
+        result = rbsp[:patch.offset] + patch.replacement + rbsp[patch.offset + len(patch.before):]
+        actual = [(kind, result[start:end]) for kind, start, end in sei_messages(result)]
+        self.assertEqual(len(result), len(rbsp))
+        self.assertEqual(actual[0], (3, b"\xff" * len(ordinary)))
+        self.assertEqual(actual[1:], messages[1:])
+
+    def test_xiaohongshu_encoder_version_string_is_plain_metadata(self):
+        text = (b" Encoder. Copyright (c) 2022. All rights reserved. Version 3.0."
+                b" preset18 keyint150 rc=CRF 29.50 ")
+        self.assertTrue(xhs_metadata(text))
+        self.assertFalse(xhs_metadata(text + b" signature=example"))
 
     def test_zip_requires_a_valid_directory(self):
         buffer = io.BytesIO()

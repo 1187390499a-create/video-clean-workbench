@@ -147,7 +147,8 @@ def inspect(path, deep=False):
     })
     if keys:
         findings.append(finding("tags", "可能包含平台标记或定位数据", "、".join(keys), "notice"))
-    encoders = sorted({value for tags in all_tags for key, value in tags.items() if key.lower() == "encoder"})
+    encoders = sorted({value.strip() for tags in all_tags for key, value in tags.items()
+                       if key.lower() == "encoder" and value.strip()})
     if encoders:
         findings.append(finding("encoder", "编码器标签", "、".join(encoders)))
     ancillary = Counter("封面 / 缩略图" if is_cover(s) else
