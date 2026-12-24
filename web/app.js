@@ -5,6 +5,7 @@ const meta = name => document.querySelector(`meta[name="${name}"]`).content;
 const phone = meta("client-mode") === "phone";
 const browserMode = meta("client-mode") === "browser";
 const browserPicker = phone || browserMode;
+const browserVersion = browserMode && document.currentScript ? new URL(document.currentScript.src).search : "";
 let key = meta("workspace-key");
 const busyStates = new Set(["queued", "scan", "export", "patch", "verify"]);
 const stateLabels = {queued: "等待", scan: "扫描中", ready: "已扫描", export: "导出中", patch: "清理字段", verify: "验证中", done: "已完成", failed: "失败"};
@@ -66,7 +67,7 @@ function toast(message) {
 
 async function api(route, data, image = false) {
   if (browserMode) {
-    const backend = await import("./browser/backend.js");
+    const backend = await import("./browser/backend.js" + browserVersion);
     return backend.api(route, data);
   }
   const headers = {"X-Workspace-Key": key};

@@ -1,5 +1,6 @@
 import {FFmpeg} from "../vendor/ffmpeg/index.js";
-import {BrowserEngine} from "./engine.js";
+const version = new URL(import.meta.url).search;
+const {BrowserEngine} = await import("./engine.js" + version);
 
 const coreUrl = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/";
 const busy = new Set(["queued", "scan", "export", "patch", "verify"]);
@@ -10,7 +11,9 @@ let tail = Promise.resolve();
 let preparing = true;
 
 function makePythonClient() {
-  const worker = new Worker(new URL("./python-worker.js", import.meta.url));
+  const workerUrl = new URL("./python-worker.js", import.meta.url);
+  workerUrl.search = version;
+  const worker = new Worker(workerUrl);
   let index = 0;
   const pending = new Map();
   worker.onmessage = ({data: {id, value, error}}) => {
