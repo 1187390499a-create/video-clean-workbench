@@ -9,6 +9,7 @@ const MAX_SIZE = 128 * 1024 * 1024;
 let loading;
 let tail = Promise.resolve();
 let preparing = true;
+let python;
 
 function makePythonClient() {
   const workerUrl = new URL("./python-worker.js", import.meta.url);
@@ -40,10 +41,10 @@ async function engine() {
     loading = ffmpeg.load({
       coreURL: coreUrl + "ffmpeg-core.js",
       wasmURL: coreUrl + "ffmpeg-core.wasm"
-    }).then(async () => {
-      await ffmpeg.createDir("/input");
+    }).then(() => {
       preparing = false;
-      return new BrowserEngine(ffmpeg, makePythonClient());
+      python ||= makePythonClient();
+      return new BrowserEngine(ffmpeg, python);
     }).catch(error => {
       ffmpeg.terminate();
       loading = undefined;
@@ -144,7 +145,24 @@ export function api(route, data) {
   } else if (route === "frame") {
     const entry = getEntry(data.id);
     if (!entry.report?.width) throw new Error("请等待扫描完成。");
-    return serialized(async () => (await engine()).frame(entry.file, entry.report, data));
+    return serialized(async () => {
+      const runtime = await engine();
+      let timer;
+      try {
+        return await Promise.race([
+          runtime.frame(entry.file, entry.report, data),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error("画面预览超时，可继续扫描或重封装。"));
+              runtime.ffmpeg.terminate();
+              loading = undefined;
+            }, 12000);
+          })
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
   } else if (route === "download") {
     const {result} = getEntry(data.id);
     if (!result) throw new Error("请先导出这个视频。");
