@@ -10,7 +10,9 @@ async function initialize() {
   pyodide.FS.mkdir("/videolab");
   pyodide.FS.mkdir("/input");
   for (const name of ["container.py", "hidden.py", "perceptual.py"]) {
-    const response = await fetch("../python/" + name);
+    const sourceUrl = new URL("../python/" + name, self.location.href);
+    sourceUrl.search = self.location.search;
+    const response = await fetch(sourceUrl);
     if (!response.ok) throw new Error("扫描模块加载失败。");
     pyodide.FS.writeFile("/videolab/" + name, await response.text());
   }
